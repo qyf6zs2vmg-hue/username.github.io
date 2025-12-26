@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Video Call App</title>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:'Roboto', sans-serif; background:#fff; color:#000; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; min-height:100vh; }
+h1 { margin:20px 0; font-weight:700; text-align:center; }
+.container { width:100%; max-width:1000px; display:flex; flex-direction:column; align-items:center; }
+input, button { padding:10px 15px; font-size:14px; border-radius:6px; border:1px solid #555; margin:5px; }
+button { cursor:pointer; background:#4e5dfc; color:#fff; font-weight:500; transition:0.2s; border:none; }
+button:hover { background:#3b46d1; }
+#videoSection { display:none; flex-direction:column; align-items:center; margin-top:20px; }
+#videos { display:flex; gap:15px; flex-wrap:wrap; justify-content:center; }
+video { width:320px; height:240px; border-radius:10px; background:#000; box-shadow:0 4px 20px rgba(0,0,0,0.3); }
+#controls { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:10px; }
+.circle-btn { width:50px; height:50px; border-radius:50%; background:rgba(0,0,0,0.3); display:flex; align-items:center; justify-content:center; cursor:pointer; }
+#warning { margin-top:10px; background:yellow; padding:5px 10px; border-radius:6px; display:none; font-weight:600; }
+#info { margin-top:10px; font-weight:500; }
+</style>
+</head>
+<body>
+<div class="container">
+<h1>Video Call App</h1>
+
+<div id="registerSection">
+  <input type="text" id="userName" placeholder="Введите ваше имя">
+  <input type="email" id="userEmail" placeholder="Введите ваш email">
+  <button id="registerBtn">Зарегистрироваться</button>
+  <button id="loginBtn">Войти</button>
+</div>
+
+<div id="userInfo" style="display:none;">
+  Ваш ID: <span id="userId"></span>
+</div>
+
+<div id="callSection" style="display:none;">
+  <input type="text" id="roomIdInput" placeholder="Введите ID комнаты">
+  <button id="createRoom">Создать комнату</button>
+  <button id="joinRoom">Присоединиться</button>
+</div>
+
+<div id="videoSection">
+  <div id="warning">Внимание: на iOS камера может зависнуть</div>
+  <div id="videos">
+    <video id="localVideo" autoplay muted></video>
+    <video id="remoteVideo" autoplay></video>
+  </div>
+  <div id="controls">
+    <div class="circle-btn" id="toggleMic">🎤</div>
+    <div class="circle-btn" id="toggleCam">📷</div>
+    <button id="fullscreenBtn">Полноэкран</button>
+  </div>
+</div>
+
+<div id="info">Ваши звонки защищены автором сайта Salmon Davronov</div>
+</div>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+
+<!-- EmailJS -->
+<script src="https://cdn.jsdelivr.net/npm/emailjs-com@3/dist/email.min.js"></script>
+
+<script>
+// 🔹 Firebase Config
+const firebaseConfig = {
+  apiKey: "AIzaSyDpAoFnkIhA3i32oEIP4li3xZ0NpctUVYg",
+  authDomain: "zoom2110-e8743.firebaseapp.com",
+  databaseURL: "https://zoom2110-e8743-default-rtdb.firebaseio.com",
+  projectId: "zoom2110-e8743",
+  storageBucket: "zoom2110-e8743.firebasestorage.app",
+  messagingSenderId: "781558996408",
+  appId: "1:781558996408:web:e54d03b26cd6ed66a6c34d"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+const auth = firebase.auth();
+
+// 🔹 EmailJS init
+emailjs.init("zp0UGGeiXtGBwHDsX");
+
+// 🔹 Переменные
+let localStream;
+let pc;
+let roomRef;
+let roomId;
+let currentUserId;
+let currentUserName;
+let currentUserEmail;
+
+const localVideo = document.getElementById("localVideo");
+const remoteVideo = document.getElementById("remoteVideo");
+
+const registerBtn = document.getElementById("registerBtn");
+const loginBtn = document.getElementById("loginBtn");
+const userNameInput = document.getElementById("userName");
+const userEmailInput = document.getElementById("userEmail");
+const userInfo = document.getElementById("userInfo");
+const userIdSpan = document.getElementById("userId");
+
+const createRoomBtn = document.getElementById("createRoom");
+const joinRoomBtn = document.getElementById("joinRoom");
+const roomIdInput = document.getElementById("roomIdInput");
+
+const videoSection = document.getElementById("videoSection");
+const toggleMicBtn = document.getElementById("toggleMic");
+const toggleCamBtn = document.getElementById("toggleCam");
+const fullscreenBtn = document.getElementById("fullscreenBtn");
+const warning = document.getElementById("warning");
+
+// 🔹 Генерация 4-значного ID
+function generateUserId(){ return Math.floor(1000 + Math.random()*9000); }
+
+// 🔹 Проверка сохранённого профиля
+function checkProfile(){
+  const saved = JSON.parse(localStorage.getItem('profile'));
+  if(saved){
+    currentUserId = saved.id;
+    currentUserName = saved.name;
+    currentUserEmail = saved.email;
+    userInfo.style.display = "block";
+    userIdSpan.textContent = currentUserId;
+    document.getElementById("registerSection").style.display = "none";
+    document.getElementById("callSection").style.display = "flex";
+  }
+}
+
+// 🔹 Регистрация
+registerBtn.onclick = ()=>{
+  const name = userNameInput.value.trim();
+  const email = userEmailInput.value.trim();
+  if(!name || !email) return alert("Введите имя и email");
+  currentUserId = generateUserId();
+  currentUserName = name;
+  currentUserEmail = email;
+  // Сохраняем профиль
+  localStorage.setItem('profile', JSON.stringify({id:currentUserId,name,email}));
+  userInfo.style.display = "block";
+  userIdSpan.textContent = currentUserId;
+  document.getElementById("registerSection").style.display = "none";
+  document.getElementById("callSection").style.display = "flex";
+
+  // Отправка письма через EmailJS
+  emailjs.send("zoom2110","template_0rm8kt8",{name,email})
+      .then(()=> console.log("Письмо отправлено"))
+      .catch(err=>console.error(err));
+};
+
+// 🔹 Вход
+loginBtn.onclick = ()=>{
+  checkProfile();
+  if(!currentUserId) alert("Нет сохраненного профиля, зарегистрируйтесь");
+};
+
+// 🔹 Включение камеры
+async function startCamera() {
+  if(!localStream){
+    localStream = await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+    localVideo.srcObject = localStream;
+  }
+}
+
+// 🔹 PeerConnection
+function createPeerConnection() {
+  pc = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  localStream.getTracks().forEach(track=>pc.addTrack(track,localStream));
+  pc.ontrack = event => { remoteVideo.srcObject = event.streams[0]; };
+  pc.onicecandidate = event => { if(event.candidate) roomRef.child('candidates').push(JSON.stringify(event.candidate)); };
+  roomRef.child('candidates').on('child_added', snap=>{ const c=JSON.parse(snap.val()); pc.addIceCandidate(new RTCIceCandidate(c)); });
+}
+
+// 🔹 Создать комнату
+createRoomBtn.onclick = async () => {
+  await startCamera();
+  roomId = currentUserId;
+  roomRef = db.ref('rooms/' + roomId);
+  createPeerConnection();
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await roomRef.child('offer').set(JSON.stringify(offer));
+
+  roomRef.child('answer').on('value', snap=>{ const ans = snap.val(); if(ans) pc.setRemoteDescription(JSON.parse(ans)); });
+
+  alert("Вы успешно создали комнату!");
+  videoSection.style.display = "flex";
+  warning.style.display = "block";
+};
+
+// 🔹 Присоединиться
+joinRoomBtn.onclick = async () => {
+  await startCamera();
+  roomId = roomIdInput.value.trim();
+  if(!roomId) return alert("Введите ID комнаты");
+
+  roomRef = db.ref('rooms/' + roomId);
+  const snap = await roomRef.child('offer').once('value');
+  const offer = snap.val();
+  if(!offer) return alert("Такой комнаты нет");
+
+  createPeerConnection();
+  await pc.setRemoteDescription(JSON.parse(offer));
+  const answer = await pc.createAnswer();
+  await pc.setLocalDescription(answer);
+  await roomRef.child('answer').set(JSON.stringify(answer));
+
+  alert("Вы успешно присоединились к комнате!");
+  videoSection.style.display = "flex";
+  warning.style.display = "block";
+};
+
+// 🔹 Кнопки микрофон/камера
+toggleMicBtn.onclick = ()=>{ localStream.getAudioTracks()[0].enabled = !localStream.getAudioTracks()[0].enabled; };
+toggleCamBtn.onclick = ()=>{ localStream.getVideoTracks()[0].enabled = !localStream.getVideoTracks()[0].enabled; };
+
+// 🔹 Полноэкран
+fullscreenBtn.onclick = ()=>{
+  if(localVideo.requestFullscreen) localVideo.requestFullscreen();
+  else if(localVideo.webkitRequestFullscreen) localVideo.webkitRequestFullscreen();
+};
+
+// Проверяем профиль при загрузке
+checkProfile();
+</script>
+</body>
+</html>
